@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Yideng 区块链浏览器</title>
+  <style>
+    body { max-width: 1000px; margin: 40px auto; padding: 0 20px; font-family: system-ui, sans-serif; color: #172b3a; background: #f5f7fa; }
+    button { padding: 10px 18px; cursor: pointer; }
+    button:disabled { cursor: wait; }
+    input { padding: 10px; width: 160px; }
+    #hash-input, #address-input { width: min(90%, 620px); font-family: monospace; }
+    #block-transactions button { max-width: 100%; overflow-wrap: anywhere; text-align: left; }
+    .hash { font: 14px monospace; }
+    h2 { margin-top: 32px; }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
+    [hidden] { display: none !important; }
+    .stats div { padding: 20px; background: white; border: 1px solid #dce3eb; border-radius: 10px; }
+    dt { color: #526274; font-size: 14px; }
+    dd { margin: 10px 0 0; font-size: 22px; font-weight: 600; overflow-wrap: anywhere; }
+    pre { overflow: auto; padding: 16px; background: white; border: 1px solid #dce3eb; border-radius: 10px; }
+  </style>
+</head>
+<body>
+  <h1>Yideng 区块链浏览器</h1>
+  <p>目标链：yideng-token-1 · RPC：127.0.0.1:28657 · 原生代币：YD</p>
+
+  <button id="refresh" type="button">查询节点</button>
+  <p id="status" role="status">等待查询</p>
+  <dl class="stats">
+    <div><dt>链 ID</dt><dd id="chain-id">—</dd></div>
+    <div><dt>节点名称</dt><dd id="node-name">—</dd></div>
+    <div><dt>最新区块高度</dt><dd id="block-height">—</dd></div>
+    <div><dt>验证者投票权</dt><dd id="voting-power">—</dd></div>
+  </dl>
+  <details>
+    <summary>查看原始节点数据</summary>
+    <pre id="result">等待查询</pre>
+  </details>
+
+  <h2>查询区块</h2>
+  <form id="block-form">
+    <label for="height-input">区块高度</label>
+    <input id="height-input" type="text" inputmode="numeric" pattern="[0-9]+" value="70" required>
+    <button id="query-block" type="submit">查询区块</button>
+  </form>
+  <p id="block-status" role="status">输入高度，查看区块及其交易数量。</p>
+  <dl class="stats" id="block-summary" hidden>
+    <div><dt>区块高度</dt><dd id="found-height">—</dd></div>
+    <div><dt>交易数量</dt><dd id="tx-count">—</dd></div>
+    <div><dt>区块哈希</dt><dd id="found-hash">—</dd></div>
+    <div><dt>前一区块哈希</dt><dd id="previous-hash">—</dd></div>
+  </dl>
+  <details>
+    <summary>查看原始区块数据</summary>
+    <pre id="block-result">等待查询</pre>
+  </details>
+  <ul id="block-transactions"></ul>
+
+  <h2 id="transaction-heading">查询交易</h2>
+  <form id="tx-form">
+    <label for="hash-input">交易哈希</label>
+    <input id="hash-input" required pattern="[0-9a-fA-F]{64}" maxlength="64"
+      value="7C958A35E2EA528B36838F8485C0FAB4A3C4D6CC1464B5B24E8917E2F7EB0CC2">
+    <button id="query-tx" type="submit">查询交易</button>
+  </form>
+  <p id="tx-status" role="status">输入哈希，或点击区块中的交易。</p>
+  <dl id="tx-summary" class="stats" hidden>
+    <div><dt>区块高度</dt><dd id="tx-height">—</dd></div>
+    <div><dt>执行结果</dt><dd id="tx-code">—</dd></div>
+    <div><dt>实际 Gas / 上限</dt><dd id="tx-gas">—</dd></div>
+    <div><dt>交易哈希</dt><dd id="tx-hash" class="hash">—</dd></div>
+  </dl>
+  <h3 id="transfer-heading" hidden>转账事件</h3>
+  <div id="transfers"></div>
+  <details>
+    <summary>查看原始交易与执行结果</summary>
+    <pre id="tx-result">等待查询</pre>
+  </details>
+
+  <h2>账户余额</h2>
+  <form id="balance-form">
+    <label for="address-input">账户地址</label>
+    <input id="address-input" required maxlength="45" value="cosmos1398dk9vd7wsu8x44c32rsx96l2uyxzuhpmyx8d">
+    <button id="query-balance" type="submit">查询余额</button>
+  </form>
+  <p>
+    <button type="button" id="alice-address">填入 Alice 地址</button>
+    <button type="button" id="bob-address">填入 Bob 地址</button>
+  </p>
+  <p id="balance-status" role="status">查询 bank 余额，不包含已质押数量和未领取奖励。</p>
+  <dl id="balance-list" class="stats" hidden></dl>
+  <details>
+    <summary>查看原始余额数据</summary>
+    <pre id="balance-result">等待查询</pre>
+  </details>
+
+  <h2>验证者与质押</h2>
+  <p>本链由验证者参与共识出块；当前连接 YD 链，1 YD = 1000000 uyd。</p>
+  <button id="query-validators" type="button">查询验证者</button>
+  <p id="validators-status" role="status">等待查询</p>
+  <div id="validators-list"></div>
+  <details>
+    <summary>查看原始验证者数据</summary>
+    <pre id="validators-result">等待查询</pre>
+  </details>
+
+  <script>
+    // 此教学链的单位约定：1000000 uyd = 1 YD。
+    function formatCoin(amount, denom) {
+      if (denom !== 'uyd') return `${amount} ${denom}`;
+      const units = BigInt(amount);
+      const whole = units / 1000000n;
+      const fraction = (units % 1000000n).toString().padStart(6, '0').replace(/0+$/, '');
+      return `${whole}${fraction ? '.' + fraction : ''} YD（${amount} uyd）`;
+    }
+
+    function formatCoins(coins) {
+      if (!coins) return '事件中未提供';
+      return coins.split(',').map(coin => {
+        const match = /^(\d+)(.+)$/.exec(coin);
+        return match ? formatCoin(match[1], match[2]) : coin;
+      }).join('，');
+    }
+
+    const refreshButton = document.querySelector('#refresh');
+    const result = document.querySelector('#result');
+    const status = document.querySelector('#status');
+    const chainId = document.querySelector('#chain-id');
+    const nodeName = document.querySelector('#node-name');
+    const blockHeight = document.querySelector('#block-height');
+    const votingPower = document.querySelector('#voting-power');
+
+    refreshButton.addEventListener('click', async () => {
+      refreshButton.disabled = true;
+      status.textContent = '正在查询节点……';
+
+      try {
+        if (location.protocol === 'file:') {
+          throw new Error('请启动 server.py，并从 http://127.0.0.1:8080 打开页面');
+        }
+        const response = await fetch('/rpc/status', {
+          signal: AbortSignal.timeout(10000)
+        });
+        const data = await response.json();
+        if (data.error) {
+          throw new Error(data.error.message || 'RPC 返回错误');
+        }
+        if (!response.ok) {
+          throw new Error(`HTTP 请求失败：${response.status}`);
+        }
+
+        const node = data.result;
+        chainId.textContent = node.node_info.network;
+        nodeName.textContent = node.node_info.moniker;
+        blockHeight.textContent = node.sync_info.latest_block_height;
+        votingPower.textContent = node.validator_info.voting_power;
+        result.textContent = JSON.stringify(node, null, 2);
+        status.textContent = `查询成功 · ${new Date().toLocaleTimeString()} 更新（点击按钮刷新）`;
+      } catch (error) {
+        status.textContent = `查询失败：${error.message}。以下数据不代表最新状态。`;
+        chainId.textContent = '—';
+        nodeName.textContent = '—';
+        blockHeight.textContent = '—';
+        votingPower.textContent = '—';
+        result.textContent = '本次查询无可用数据';
+      } finally {
+        refreshButton.disabled = false;
+      }
+    });
+
+    const blockForm = document.querySelector('#block-form');
+    const queryBlockButton = document.querySelector('#query-block');
+    const blockStatus = document.querySelector('#block-status');
+    const blockSummary = document.querySelector('#block-summary');
+    const blockResult = document.querySelector('#block-result');
+
+    blockForm.addEventListener('submit', async (event) => {
+      event.preventDefault(); // 使用 JavaScript 查询，不让表单刷新整页。
+      queryBlockButton.disabled = true;
+      blockSummary.hidden = true;
+      document.querySelector('#block-transactions').replaceChildren();
+      blockResult.textContent = '等待查询结果';
+      blockStatus.textContent = '正在查询区块……';
+      try {
+        const height = document.querySelector('#height-input').value.trim();
+        if (!/^[0-9]+$/.test(height) || BigInt(height) < 1n || BigInt(height) > 9223372036854775807n) {
+          throw new Error('请输入有效的正整数高度');
+        }
+        const response = await fetch(`/rpc/block?height=${encodeURIComponent(height)}`, {
+          signal: AbortSignal.timeout(10000)
+        });
+        const data = await response.json();
+        if (data.error) {
+          throw new Error([data.error.message, data.error.data].filter(Boolean).join('：'));
+        }
+        if (!response.ok) throw new Error(`HTTP 请求失败：${response.status}`);
+        const block = data.result.block;
+        document.querySelector('#found-height').textContent = block.header.height;
+        document.querySelector('#tx-count').textContent = (block.data.txs || []).length;
+        document.querySelector('#found-hash').textContent = data.result.block_id.hash;
+        document.querySelector('#previous-hash').textContent = block.header.last_block_id.hash || '无（创世起始块）';
+        blockResult.textContent = JSON.stringify(data.result, null, 2);
+        blockSummary.hidden = false;
+        blockStatus.textContent = `查询成功：第 ${block.header.height} 个区块`;
+        const transactions = block.data.txs || [];
+        const hashes = await Promise.all(transactions.map(async (tx) => {
+          const bytes = Uint8Array.from(atob(tx), c => c.charCodeAt(0));
+          const digest = await crypto.subtle.digest('SHA-256', bytes);
+          return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('').toUpperCase();
+        }));
+        for (const hash of hashes) {
+          const item = document.createElement('li');
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.textContent = `查看交易 ${hash}`;
+          button.addEventListener('click', () => {
+            document.querySelector('#hash-input').value = hash;
+            if (!document.querySelector('#query-tx').disabled) {
+              document.querySelector('#tx-form').requestSubmit();
+            }
+            document.querySelector('#transaction-heading').scrollIntoView();
+          });
+          item.append(button);
+          document.querySelector('#block-transactions').append(item);
+        }
+      } catch (error) {
+        blockStatus.textContent = `查询失败：${error.message}`;
+        blockResult.textContent = '本次查询无可用数据';
+      } finally {
+        queryBlockButton.disabled = false;
+      }
+    });
+
+    document.querySelector('#tx-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const button = document.querySelector('#query-tx');
+      const message = document.querySelector('#tx-status');
+      const summary = document.querySelector('#tx-summary');
+      const raw = document.querySelector('#tx-result');
+      button.disabled = true;
+      summary.hidden = true;
+      document.querySelector('#transfer-heading').hidden = true;
+      document.querySelector('#transfers').replaceChildren();
+      raw.textContent = '等待查询结果';
+      message.textContent = '正在查询交易……';
+      try {
+        const hash = document.querySelector('#hash-input').value.trim();
+        if (!/^[0-9a-fA-F]{64}$/.test(hash)) throw new Error('请输入 64 位十六进制交易哈希');
+        const response = await fetch(`/rpc/tx?hash=${encodeURIComponent(hash)}`, {
+          signal: AbortSignal.timeout(10000)
+        });
+        const data = await response.json();
+        if (data.error) throw new Error([data.error.message, data.error.data].filter(Boolean).join('：'));
+        if (!response.ok) throw new Error(`HTTP 请求失败：${response.status}`);
+        const tx = data.result;
+        const execution = tx.tx_result;
+        document.querySelector('#tx-height').textContent = tx.height;
+        document.querySelector('#tx-code').textContent = Number(execution.code) === 0 ? '成功（code 0）' : `失败（code ${execution.code}）`;
+        document.querySelector('#tx-gas').textContent = `${execution.gas_used} / ${execution.gas_wanted}`;
+        document.querySelector('#tx-hash').textContent = tx.hash;
+        raw.textContent = JSON.stringify(tx, null, 2);
+        summary.hidden = false;
+
+        // 旧版 RPC 的事件属性可能使用 Base64，按已知字段名识别。
+        const fields = new Set(['sender', 'recipient', 'amount']);
+        for (const transfer of (execution.events || []).filter(e => e.type === 'transfer')) {
+          const values = {};
+          for (const attribute of transfer.attributes || []) {
+            let {key, value} = attribute;
+            if (!fields.has(key)) {
+              try {
+                const decodedKey = atob(key);
+                if (fields.has(decodedKey)) { key = decodedKey; value = atob(value); }
+              } catch (_) { /* 非 Base64 属性保留原值。 */ }
+            }
+            values[key] = value;
+          }
+          const list = document.createElement('dl');
+          list.className = 'stats';
+          for (const [label, value] of [['发送方', values.sender], ['接收方', values.recipient], ['金额', formatCoins(values.amount)]]) {
+            const cell = document.createElement('div');
+            const term = document.createElement('dt');
+            const description = document.createElement('dd');
+            term.textContent = label;
+            description.textContent = value || '事件中未提供';
+            description.className = 'hash';
+            cell.append(term, description);
+            list.append(cell);
+          }
+          document.querySelector('#transfers').append(list);
+          document.querySelector('#transfer-heading').hidden = false;
+        }
+        message.textContent = Number(execution.code) === 0
+          ? '交易已上链且执行成功。下方列出转账事件（如有）。'
+          : `交易已上链但执行失败：${execution.log || '请展开原始结果查看'}`;
+      } catch (error) {
+        message.textContent = `查询失败：${error.message}`;
+        raw.textContent = '本次查询无可用数据';
+      } finally {
+        button.disabled = false;
+      }
+    });
+    const addressInput = document.querySelector('#address-input');
+    document.querySelector('#alice-address').addEventListener('click', () => {
+      addressInput.value = 'cosmos1398dk9vd7wsu8x44c32rsx96l2uyxzuhpmyx8d';
+    });
+    document.querySelector('#bob-address').addEventListener('click', () => {
+      addressInput.value = 'cosmos10tspvxcec9yxsd3vnu3mlfj7wfnp70jnq4c99n';
+    });
+    document.querySelector('#balance-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const button = document.querySelector('#query-balance');
+      const message = document.querySelector('#balance-status');
+      const list = document.querySelector('#balance-list');
+      const raw = document.querySelector('#balance-result');
+      button.disabled = true;
+      list.hidden = true;
+      list.replaceChildren();
+      raw.textContent = '等待查询结果';
+      message.textContent = '正在查询余额……';
+      try {
+        const address = addressInput.value.trim();
+        const response = await fetch(`/api/balances?address=${encodeURIComponent(address)}`, {
+          signal: AbortSignal.timeout(10000)
+        });
+        if (!response.headers.get('content-type')?.includes('application/json')) {
+          throw new Error('网页服务接口未更新，请重启 python3 server.py');
+        }
+        const data = await response.json();
+        if (data.error) throw new Error(data.error.message);
+        if (!response.ok) throw new Error(`HTTP 请求失败：${response.status}`);
+        for (const coin of data.balances || []) {
+          const cell = document.createElement('div');
+          const term = document.createElement('dt');
+          const value = document.createElement('dd');
+          term.textContent = coin.denom;
+          value.textContent = formatCoin(coin.amount, coin.denom);
+          cell.append(term, value);
+          list.append(cell);
+        }
+        list.hidden = false;
+        raw.textContent = JSON.stringify(data, null, 2);
+        message.textContent = `地址 ${address}：${data.balances?.length ? '余额查询成功（不含已质押数量，括号保留原始单位）。' : '当前没有代币余额；这不代表地址无效。'}`;
+      } catch (error) {
+        message.textContent = `查询失败：${error.message}`;
+        raw.textContent = '本次查询无可用数据';
+      } finally {
+        button.disabled = false;
+      }
+    });
+    document.querySelector('#query-validators').addEventListener('click', async () => {
+      const button = document.querySelector('#query-validators');
+      const message = document.querySelector('#validators-status');
+      const list = document.querySelector('#validators-list');
+      const raw = document.querySelector('#validators-result');
+      button.disabled = true;
+      list.replaceChildren();
+      raw.textContent = '等待查询结果';
+      message.textContent = '正在查询验证者……';
+      try {
+        const response = await fetch('/api/validators', {signal: AbortSignal.timeout(10000)});
+        if (!response.headers.get('content-type')?.includes('application/json')) {
+          throw new Error('接口未更新，请重启 python3 server.py');
+        }
+        const data = await response.json();
+        if (data.error) throw new Error(data.error.message);
+        if (!response.ok) throw new Error(`HTTP 请求失败：${response.status}`);
+        const states = {
+          BOND_STATUS_BONDED: '已绑定（活跃）',
+          BOND_STATUS_UNBONDING: '解绑中',
+          BOND_STATUS_UNBONDED: '未绑定'
+        };
+        for (const validator of data.validators || []) {
+          const section = document.createElement('section');
+          const heading = document.createElement('h3');
+          heading.textContent = validator.description?.moniker || '未命名验证者';
+          const details = document.createElement('dl');
+          details.className = 'stats';
+          const rate = validator.commission?.commission_rates?.rate;
+          const values = [
+            ['状态', states[validator.status] || validator.status],
+            ['质押数量', formatCoin(validator.tokens, 'uyd')],
+            ['佣金率', rate == null ? '未提供' : `${(Number(rate) * 100).toFixed(2)}%`],
+            ['是否被暂停资格（jailed）', validator.jailed ? '是' : '否'],
+            ['验证者操作地址', validator.operator_address]
+          ];
+          for (const [label, value] of values) {
+            const cell = document.createElement('div');
+            const term = document.createElement('dt');
+            const description = document.createElement('dd');
+            term.textContent = label;
+            description.textContent = value ?? '未提供';
+            if (label === '验证者操作地址') description.className = 'hash';
+            cell.append(term, description);
+            details.append(cell);
+          }
+          section.append(heading, details);
+          list.append(section);
+        }
+        raw.textContent = JSON.stringify(data, null, 2);
+        message.textContent = `本页返回 ${data.validators?.length || 0} 个验证者。佣金从委托奖励中收取，不从本金扣除。`;
+      } catch (error) {
+        message.textContent = `查询失败：${error.message}`;
+        raw.textContent = '本次查询无可用数据';
+      } finally {
+        button.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
